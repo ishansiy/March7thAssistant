@@ -307,8 +307,9 @@ class Board:
 def slot_priority(board: Board, unit: Unit, zone: Zone) -> int:
     lineup = board.lineup
     if lineup is None:
-        # 默认策略的棋盘按卡位命名，只比较星级。
-        return 10 + 5 * (unit.stars or 1)
+        # 默认策略的棋盘按卡位命名，只比较星级；星级未识别到(None)时低于已知1星，
+        # 避免同名卡中识别失败的排在已知星级的前面被优先部署。
+        return 10 + 5 * (unit.stars if unit.stars is not None else 0)
     if unit.name in lineup.cores and zone == "front":
         # 前台核心最高优先。后台核心不能在这里返回 0——那会让它永远上不了场；
         # 落到下面的通用逻辑按 lineup.back 站位 + 星级质量算分，与攻略内其他后台角色一致。
@@ -483,10 +484,13 @@ def can_move(board: Board, source: Slot, target: Slot, *, replacing_same_name=Fa
         return False
     if target.zone == "bench":
         # 核心不能移入备战位：_move() 会拒绝，计划必然进入恢复暂缓。
-        # 同名升星替换是唯一例外（两张同名卡交换，核心已留在场上）。
-        if board.is_core(unit.name) and not replacing_same_name:
+        # 同名升星替换是例外：从棋盘直接推导（候补席有更高星同名卡），
+        # 不依赖调用方额外传 replacing_same_name——deployment() 生成的计划
+        # 必须能被 can_move 直接判定可执行。
+        upgrade = stronger_bench_copy(board, source)
+        if board.is_core(unit.name) and not replacing_same_name and upgrade is None:
             return False
-        return source.zone != "bench" and (not unit.has_halo or replacing_same_name)
+        return source.zone != "bench" and (not unit.has_halo or replacing_same_name or upgrade is not None)
     if not _zone_allowed(board, unit, target.zone):
         return False
     if source.zone == "bench":
@@ -557,8 +561,20 @@ def _default_fits(source: Slot, zone: Zone) -> bool:
     return zone == "front" and source.unit.front or zone == "back" and source.unit.back
 
 
+def _default_improvement(source: Slot, target: Slot, *, same_copy=False) -> bool | None:
+    """按已确认的数据比较强弱；漏读不作为换人或出售候补的依据。"""
+    if not same_copy:
+        if source.unit.cost is None or target.unit.cost is None:
+            return None
+        if source.unit.cost != target.unit.cost:
+            return source.unit.cost > target.unit.cost
+    if source.unit.stars is None or target.unit.stars is None:
+        return None
+    return source.unit.stars > target.unit.stars
+
+
 def default_deployment(board: Board, copies: dict[Slot, Slot], skipped: set[tuple[Point, Zone]],
-                       *, overflow=False) -> Move | None:
+                       *, overflow=False, replaced: Set[tuple[Point, Point]] = frozenset()) -> Move | None:
     """先补空位，再按费用和星级换掉较弱且没有装备的角色。"""
     candidates = default_bench(board)
     empty = {zone: next((slot for slot in board.slots if slot.zone == zone and not slot.occupied
@@ -596,9 +612,10 @@ def default_deployment(board: Board, copies: dict[Slot, Slot], skipped: set[tupl
                     key=default_priority)
     for source in candidates:
         for target in weaker:
+            if (source.point, target.point) in replaced:
+                continue
             copy = copies.get(source)
-            better = ((source.unit.stars or 1) > (target.unit.stars or 1) if copy == target
-                      else default_priority(source) > default_priority(target))
+            better = _default_improvement(source, target, same_copy=copy == target)
             if better and (copy is None or copy == target) and fits(source, target):
                 return source, target
     return None
@@ -611,8 +628,13 @@ def default_surplus(board: Board, copies: dict[Slot, Slot], *, make_space=False)
 
     def surplus(slot):
         if deployed := copies.get(slot):
-            return (slot.unit.stars or 1) <= (deployed.unit.stars or 1)
-        return not (can_expand and any(_default_fits(slot, zone) for zone in open_zones))
+            return _default_improvement(slot, deployed, same_copy=True) is False
+        if can_expand and any(_default_fits(slot, zone) for zone in open_zones):
+            return False
+        # 满人口时，暂不能比较的候补仍可能在下一节点换入，不能因本轮漏读直接卖掉。
+        return not any(target.unit and target.unit.equipment == 0 and not target.unit.has_halo
+                       and _default_fits(slot, target.zone)
+                       and _default_improvement(slot, target) is not False for target in board.field)
 
     extras = tuple(slot for slot in saleable if surplus(slot))
     return (*extras, *(slot for slot in saleable if slot not in extras)) if make_space else extras
