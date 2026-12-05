@@ -30,11 +30,11 @@ private val reportedErrors = setOf(
     "permission_unavailable", "game_not_installed", "keyguard_locked", "foreground_start",
     "service_busy", "service_start", "shizuku_unsupported", "root_unavailable", "protocol_mismatch", "service_version",
     "shell_context_init_failed", "display_failed", "display_exists", "no_display", "launch_failed", "game_start_timeout", "game_exited",
-    "manual_action_required", "move_back_failed", "device_asleep", "inject_denied", "inject_failed",
+    "manual_action_required", "move_back_failed", "device_asleep", "inject_denied", "inject_failed", "touch_unresponsive",
     "disconnected", "timeout", "invalid_response", "frame_clock_unavailable", "frame_timeout", "virtual_display_black", "game_not_on_display",
     "template_missing", "task_failed", "runtime_error", "cleanup_pending", "interrupted",
     "game_client_other", "cloud_time_exhausted", "cloud_paid_time_disabled", "cloud_time_unreadable", "cloud_queue_timeout",
-    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled",
+    "cloud_app_start_timeout", "cloud_app_input_unconfirmed", "cloud_mobile_data_disabled", "cloud_floating_ball",
 )
 private val reportedTimings = setOf("ocr_init_seconds", "device_service_seconds", "game_ready_seconds")
 
@@ -72,6 +72,18 @@ internal class UsageTelemetry private constructor(context: Context) {
         "device_model" to Build.MODEL.trim().take(64),
         "cpu_arch" to Build.SUPPORTED_ABIS.firstOrNull().orEmpty().take(16),
     ).filterValues { it != "" }
+
+    /** 安装标识和签名密钥。一键上报也用它签名，所以关了使用统计也照样生成。 */
+    fun identity(): Pair<String, String> {
+        synchronized(lock) {
+            val id = prefs.getString("install-id", null)
+            val secret = prefs.getString("secret", null)
+            if (id != null && secret != null) return id to secret
+            val created = randomId() to randomId() + randomId()
+            check(prefs.edit().putString("install-id", created.first).putString("secret", created.second).commit())
+            return created
+        }
+    }
 
     fun setEnabled(value: Boolean) {
         synchronized(lock) {
@@ -226,11 +238,8 @@ internal class UsageTelemetry private constructor(context: Context) {
     private fun event(
         name: String, properties: Map<String, Any?> = emptyMap(), version: String = BuildConfig.VERSION_NAME,
     ): Map<String, Any?> {
-        val id = prefs.getString("install-id", null) ?: randomId().also {
-            check(prefs.edit().putString("install-id", it).putString("secret", randomId() + randomId()).commit())
-        }
         return mapOf(
-            "event" to name, "uuid" to id, "event_id" to randomId(),
+            "event" to name, "uuid" to identity().first, "event_id" to randomId(),
             "timestamp" to Instant.now().toString(), "version" to version,
             "properties" to environment + properties,
         )
