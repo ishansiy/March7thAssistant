@@ -9,7 +9,7 @@ from qfluentwidgets import FluentIconBase, getIconColor, IconWidget, InfoBarIcon
 from qfluentwidgets.common.icon import writeSvg
 
 from .accent import is_evernight
-from .design_tokens import EVERNIGHT_RED
+from .design_tokens import EVERNIGHT_LAVENDER
 
 
 class NoticeIcon(IconWidget):
@@ -25,7 +25,7 @@ class NoticeIcon(IconWidget):
     def paintEvent(self, event):
         night = is_evernight() if self.evernight is None else self.evernight
         if night and self._icon == InfoBarIcon.INFORMATION:
-            fill = EVERNIGHT_RED
+            fill = EVERNIGHT_LAVENDER
         elif self.accent and isinstance(self._icon, InfoBarIcon):
             fill = themeColor().name()
         else:
@@ -129,6 +129,8 @@ class UiIcon(FluentIconBase, Enum):
     IMPORT = "arrow-import"
     EXPORT = "arrow-export"
     SELECT_ALL = "select-all-on"
+    DESKTOP = "desktop"
+    WINDOW_MULTIPLE = "window-multiple"
 
     def path(self, theme=Theme.AUTO):
         return f"./assets/app/images/icons/ui/{self.value}_{getIconColor(theme)}.svg"
